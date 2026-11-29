@@ -1002,3 +1002,17 @@ button.wd-pazza-secondary-btn {    /* the same style is also used on <Link> */
 .wd-pazza-message .wd-pazza-rich-text {
     margin-top: 4px;
 }
+
+/* ===== 16. Server errors (layout banner) ===== */
+.wd-pazza-error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+    padding: 8px 16px;
+    background: #fdecea;
+    border-bottom: 1px solid #f5c2c0;
+    color: #a00;
+    font-size: 13px;
+}

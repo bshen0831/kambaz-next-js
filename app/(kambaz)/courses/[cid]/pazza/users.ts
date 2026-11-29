@@ -1,7 +1,7 @@
-import * as db from "../../../database";
 import { useAccountContext, type User } from "../../../account/AccountContext";
 import { useEnrollmentsStore, type Enrollment } from "../../../store/enrollmentsStore";
-import type { Post, Role } from "../../../store/pazzaStore";
+import { usePazzaStore, type Post, type Role } from "../../../store/pazzaStore";
+import type { Person } from "../../../users/client";
 
 export const INSTRUCTOR_ROLES = ["FACULTY", "TA", "ADMIN"];
 
@@ -30,23 +30,33 @@ export function useCourseAccess(course: string): CourseAccess {
     return courseAccess(currentUser, course, enrollments);
 }
 
-// Users created on the Sign up page are not in users.json, so check the signed-in user first
-export function findUser(userId: string, currentUser: User | null) {
-    if (currentUser && currentUser._id === userId) return currentUser;
-    return db.users.find((user) => user._id === userId);
+// Same array every time, so a course that hasn't loaded yet doesn't re-render forever
+const NO_PEOPLE: Person[] = [];
+
+// The people enrolled in a course, loaded from the server by the Pazza layout
+export function usePeople(course: string): Person[] {
+    return usePazzaStore((state) => state.people[course] ?? NO_PEOPLE);
 }
 
-export function displayName(user: User | null | undefined) {
+// Looks a user up among the course's people; the signed-in user is checked first, so admins
+// (who don't need to be enrolled) still see their own name. Anyone else who isn't enrolled
+// in the course shows as "Unknown user".
+export function findUser(userId: string, currentUser: User | null, people: Person[]) {
+    if (currentUser && currentUser._id === userId) return currentUser;
+    return people.find((user) => user._id === userId);
+}
+
+export function displayName(user: Pick<User, "firstName" | "lastName" | "username"> | null | undefined) {
     if (!user) return "Unknown user";
     return `${user.firstName} ${user.lastName}`.trim() || user.username;
 }
 
-export function userName(userId: string, currentUser: User | null) {
-    return displayName(findUser(userId, currentUser));
+export function userName(userId: string, currentUser: User | null, people: Person[]) {
+    return displayName(findUser(userId, currentUser, people));
 }
 
-export function userRole(userId: string, currentUser: User | null): Role {
-    return isInstructor(findUser(userId, currentUser)) ? "INSTRUCTOR" : "STUDENT";
+export function userRole(userId: string, currentUser: User | null, people: Person[]): Role {
+    return isInstructor(findUser(userId, currentUser, people)) ? "INSTRUCTOR" : "STUDENT";
 }
 
 // Posts to the entire class are public. A private post is visible to its author, to the people

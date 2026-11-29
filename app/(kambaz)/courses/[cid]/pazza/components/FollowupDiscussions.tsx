@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { usePazzaStore, type Discussion, type Entry, type Post } from "../../../../store/pazzaStore";
 import { useAccountContext } from "../../../../account/AccountContext";
-import { canModify, useCourseAccess, userName, userRole, type CourseAccess } from "../users";
+import { canModify, useCourseAccess, usePeople, userName, userRole, type CourseAccess } from "../users";
+import type { Person } from "../../../../users/client";
 import ActionsMenu from "./ActionsMenu";
 import RoleTag from "./RoleTag";
 import RichText from "./RichText";
@@ -50,6 +51,7 @@ export default function FollowupDiscussions({ post }: { post: Post }) {
 function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussion }) {
     const postId = post._id;
     const access = useCourseAccess(post.course);
+    const people = usePeople(post.course);
     const { currentUser } = useAccountContext();
     const updateDiscussion = usePazzaStore((state) => state.updateDiscussion);
     const deleteDiscussion = usePazzaStore((state) => state.deleteDiscussion);
@@ -89,6 +91,7 @@ function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussi
             <Message
                 entry={discussion}
                 access={access}
+                people={people}
                 itemName="followup discussion"
                 onSave={(content) => updateDiscussion(postId, discussion._id, { content })}
                 onDelete={() => deleteDiscussion(postId, discussion._id)}
@@ -99,6 +102,7 @@ function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussi
                     <Message
                         entry={reply}
                         access={access}
+                        people={people}
                         itemName="reply"
                         onSave={(content) => updateReply(postId, discussion._id, reply._id, content)}
                         onDelete={() => deleteReply(postId, discussion._id, reply._id)}
@@ -126,14 +130,16 @@ function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussi
 function Message({
     entry,
     access,
+    people,
     itemName,
     onSave,
     onDelete,
 }: {
     entry: Entry;
     access: CourseAccess;
+    people: Person[];
     itemName: string;
-    onSave: (content: string) => void;
+    onSave: (content: string) => Promise<boolean>;
     onDelete: () => void;
 }) {
     const { currentUser } = useAccountContext();
@@ -142,8 +148,8 @@ function Message({
     return (
         <div className="wd-pazza-message">
             <div className="wd-pazza-message-header">
-                <span className="wd-pazza-message-author">{userName(entry.author, currentUser)}</span>
-                <RoleTag role={userRole(entry.author, currentUser)} />
+                <span className="wd-pazza-message-author">{userName(entry.author, currentUser, people)}</span>
+                <RoleTag role={userRole(entry.author, currentUser, people)} />
                 <TimeStamp iso={entry.createdAt} />
                 {canModify(entry.author, currentUser, access) && !editing && (
                     <span className="wd-pazza-message-actions">
@@ -158,9 +164,10 @@ function Message({
                     minHeight={56}
                     initialValue={entry.content}
                     submitLabel="Save"
-                    onSubmit={(content) => {
-                        onSave(content);
-                        setEditing(false);
+                    onSubmit={async (content) => {
+                        const saved = await onSave(content);
+                        if (saved) setEditing(false);
+                        return saved;
                     }}
                     onCancel={() => setEditing(false)}
                 />

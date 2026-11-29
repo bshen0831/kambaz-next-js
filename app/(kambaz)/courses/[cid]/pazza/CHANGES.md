@@ -1,8 +1,8 @@
-# Pazza: JSON data, per-course data, Zustand state, rich text
+# Pazza: MongoDB data, per-course data, Zustand state, rich text
 
 These changes turn the Pazza skeleton into a working Q&A board:
 
-- The sample data now lives in the `database/` folder as JSON.
+- All Pazza data (posts, folders, users, enrollments) is stored in MongoDB through the server, so it survives page reloads and server restarts (round 3).
 - Every course has its own posts and folders.
 - All buttons, forms and filters work, through a Zustand store.
 - Post details, answers, discussions and replies use a rich text editor.
@@ -15,8 +15,11 @@ These changes turn the Pazza skeleton into a working Q&A board:
    - Instructors can see every private post in their course (section 4).
    - A new answer, discussion or reply marks the post unread again for everyone else (sections 1 and 2).
    - The textareas were replaced by a TipTap rich text editor, and stored HTML is sanitized with DOMPurify before it's shown (section 5).
+3. **Saved in MongoDB.** Posts, folders, users and enrollments are read from and written to MongoDB through the server (section 9). `posts.json` and `folders.json` were deleted from the front end.
 
 ## 1. Data moved to JSON (`app/(kambaz)/database/`)
+
+> Round 3: this data now lives in MongoDB, and `posts.json` / `folders.json` were deleted. The shape below is unchanged, except that folders also have an `order` field. See section 9.
 
 | File | What it holds |
 |---|---|
@@ -43,7 +46,7 @@ Dates without a time zone (as in the sample data) are read as local time. Posts 
 
 ## 2. State: `app/(kambaz)/store/pazzaStore.ts` (new)
 
-`usePazzaStore` follows the same pattern as `modulesStore` and `coursesStore`. It starts from the JSON and keeps everything in memory.
+`usePazzaStore` holds a copy of the courses that have been opened. Since round 3 it starts empty, and every action sends the change to the server first (see section 9).
 
 | Area | Actions |
 |---|---|
@@ -170,8 +173,9 @@ All rules come from `useCourseAccess(course)` in `users.ts`, which returns two f
 
 ## 7. Known limitations
 
-- **Nothing is saved.** Like every other Kambaz store, the data resets on a full page reload, and so does the signed-in user (`AccountContext`). Zustand's `persist` middleware could save it to `localStorage` later.
-- **Users from Sign up** aren't in `users.json`. Their name shows correctly while they're signed in, through `currentUser`, and as "Unknown user" after that.
+- ~~Nothing is saved.~~ Fixed in round 3: everything is stored in MongoDB.
+- **Authors who aren't enrolled** (for example after they unenroll or are deleted) show as "Unknown user", because names come from the course's enrolled people.
+- **The server doesn't check permissions yet.** The rules in section 4 are enforced only in the browser. The API accepts any change from anyone, and it returns private posts to everyone.
 - **Not done:** the other Manage Class tabs, dragging to reorder folders, and images or file uploads in the editor.
 - **Rich text appears just after page load** on a full reload, because sanitizing needs the browser. Client-side navigation shows it immediately.
 - **Non-members can still read** a course's class-wide posts; only writing is blocked.
@@ -207,3 +211,72 @@ All rules come from `useCourseAccess(course)` in `users.ts`, which returns two f
     - RS103 and RS104 show their own data
     - folders: add, reject duplicates and spaces, rename, move, delete (the tag disappears from the post)
     - deleting another user's post
+
+## 9. Round 3: MongoDB
+
+All Pazza data is stored in the local MongoDB (`DATABASE_CONNECTION_STRING`, the `kambaz` database) and survives page reloads and server restarts.
+
+### Server (`webdev-server`)
+
+| Module | What changed |
+|---|---|
+| `Kambaz/Posts/` (new) | `schema.ts`, `model.ts`, `dao.ts`, `routes.ts`. Answers, discussions and replies are subdocuments of the post. |
+| `Kambaz/Folders/` | New `order` field (sorted by it), a move route, rename returns the folder, and deleting a folder removes it from every post. |
+| `Kambaz/Users/` | New `schema.ts` and `model.ts`; the DAO and routes are now async and use MongoDB. Usernames and passwords are converted to strings before querying, so `{ "$ne": null }` can't sign anyone in. |
+| `Kambaz/Enrollments/` | New `schema.ts` and `model.ts`; async DAO and routes. Enrolling twice still returns the existing enrollment (an upsert). |
+| `Kambaz/Courses/` | New `schema.ts` and `model.ts`; courses are stored in MongoDB. Deleting a course also deletes its enrollments, posts and folders. The `modules` array embedded in some stored courses is left in the database but never sent. |
+| `Kambaz/Database/index.ts` | Only exports `modules` and `assignments`, which are still in memory. |
+| `Kambaz/Database/migrate.ts` (new) | `npm run migrate` fills in `order` on folders that don't have one. Safe to run again. |
+
+Routes. Every route that changes a post returns the whole updated post, or `404` if the post (or the item inside it) doesn't exist.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET / POST | `/api/courses/:cid/posts` | List / create posts |
+| PUT / DELETE | `/api/posts/:pid` | Edit (type, summary, details, folders) / delete a post |
+| POST | `/api/posts/:pid/view` | `{ userId }`: mark read; the first visit adds a view |
+| POST | `/api/posts/:pid/answers/:kind` | `kind` is `STUDENT` or `INSTRUCTOR`; body `{ author, content }` |
+| PUT / DELETE | `/api/posts/:pid/answers/:kind/:aid` | Edit `{ content }` / delete an answer |
+| POST | `/api/posts/:pid/discussions` | `{ author, content }` |
+| PUT / DELETE | `/api/posts/:pid/discussions/:did` | Edit `{ content?, resolved? }` / delete |
+| POST | `/api/posts/:pid/discussions/:did/replies` | `{ author, content }` |
+| PUT / DELETE | `/api/posts/:pid/discussions/:did/replies/:rid` | Edit `{ content }` / delete |
+| GET / POST | `/api/courses/:cid/folders` | List (in order) / create `{ name }` (added at the end) |
+| PUT | `/api/folders/:fid` | Rename `{ name }`; returns the folder |
+| PUT | `/api/folders/:fid/move` | `{ direction: -1 or 1 }`; returns the course's folders in their new order |
+| DELETE | `/api/folders/:fid` | Delete the folder and remove it from every post |
+
+### Front end (`kambaz-next-js`)
+
+- `pazza/client.ts` (new): axios calls for the routes above.
+- `store/pazzaStore.ts`: starts empty.
+  - `loadCourse(cid)` fetches the course's posts, folders and people.
+  - Every action is async: it calls the server, then stores what the server returns.
+  - Actions return `true` on success. On failure they leave the store unchanged and set `error`.
+- `layout.tsx`:
+  - Loads the course when it opens (and again when the signed-in user changes).
+  - Reloads the signed-in user's enrollments, so you count as a member even after reloading straight onto a Pazza page.
+  - Shows `error` as a banner you can dismiss.
+- `users.ts`: names and roles come from the course's people on the server (`GET /api/courses/:cid/users`, via `usePeople`) instead of `users.json`. This also fixes "Students enrolled" and the Post To picker, which only saw the signed-in user's own enrollments.
+- Editors and forms wait for the server:
+  - `TextComposer`, Edit Post, New Post and Manage Class disable their buttons while saving.
+  - On failure they keep what you typed.
+  - New Post opens the new post only after the server has created it.
+- The post screen shows "Loading post…", and the post list shows "Loading posts…", until the course has loaded.
+
+### Verified
+
+- `npx tsc --noEmit` and `npx eslint` are clean, as is `tsc` on the server.
+- API test, run against a copy of the database: 56 checks pass.
+  - signin, including the operator-injection case
+  - enroll / unenroll, signup, the People routes
+  - every post, answer, discussion and reply route, including 404s and validation
+  - folder add, rename, move and delete, including removing the deleted folder from posts
+- Browser test, run against a copy of the database: 17 checks pass, with no console or hydration errors.
+  - opening Pazza directly as a member
+  - posting, then reloading
+  - a discussion, a reply, and an edited answer survive a reload
+  - folder add, move and delete survive a reload
+  - an instructor deletes a post
+  - an error banner appears when the server is down
+- An enrollment survived a server restart.

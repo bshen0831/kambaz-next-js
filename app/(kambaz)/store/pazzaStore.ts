@@ -1,8 +1,10 @@
 "use client";
 
+import axios from "axios";
 import { create } from "zustand";
-import postsJson from "../database/posts.json";
-import foldersJson from "../database/folders.json";
+import * as client from "../courses/[cid]/pazza/client";
+import * as usersClient from "../users/client";
+import type { Person } from "../users/client";
 
 export type Role = "STUDENT" | "INSTRUCTOR";
 export type PostType = "QUESTION" | "NOTE";
@@ -51,6 +53,7 @@ export type Folder = {
   _id: string;
   course: string;
   name: string;
+  order: number; // display order within the course
 };
 
 export type NewPost = Pick<
@@ -59,231 +62,214 @@ export type NewPost = Pick<
 >;
 export type PostChanges = Partial<Pick<Post, "type" | "summary" | "details" | "folders">>;
 
+// All Pazza data lives on the server (MongoDB). The store keeps a copy of the courses that
+// have been opened. Every change is sent to the server first, and the store is updated
+// with what the server sends back.
+//
+// Actions that change data return true when the server accepted the change. On failure
+// they leave the store as it was and set `error`, which the Pazza layout shows.
 type PazzaStore = {
   posts: Post[];
   folders: Folder[];
+  people: Record<string, Person[]>; // course _id -> people enrolled in it (names, roles, Post To)
+  loaded: Record<string, boolean>; // course _id -> its posts, folders and people have loaded
+  error: string | null;
   selectedFolder: Record<string, string | null>; // course _id -> folder _id used to filter the post list
 
-  addPost: (post: NewPost) => Post;
-  updatePost: (postId: string, changes: PostChanges) => void;
-  deletePost: (postId: string) => void;
-  markViewed: (postId: string, userId: string) => void;
+  loadCourse: (course: string) => Promise<void>;
+  clearError: () => void;
 
-  addAnswer: (postId: string, kind: Role, author: string, content: string) => void;
-  updateAnswer: (postId: string, kind: Role, answerId: string, content: string) => void;
-  deleteAnswer: (postId: string, kind: Role, answerId: string) => void;
+  addPost: (post: NewPost) => Promise<Post | undefined>;
+  updatePost: (postId: string, changes: PostChanges) => Promise<boolean>;
+  deletePost: (postId: string) => Promise<boolean>;
+  markViewed: (postId: string, userId: string) => Promise<void>;
 
-  addDiscussion: (postId: string, author: string, content: string) => void;
+  addAnswer: (postId: string, kind: Role, author: string, content: string) => Promise<boolean>;
+  updateAnswer: (postId: string, kind: Role, answerId: string, content: string) => Promise<boolean>;
+  deleteAnswer: (postId: string, kind: Role, answerId: string) => Promise<boolean>;
+
+  addDiscussion: (postId: string, author: string, content: string) => Promise<boolean>;
   updateDiscussion: (
     postId: string,
     discussionId: string,
     changes: Partial<Pick<Discussion, "content" | "resolved">>,
-  ) => void;
-  deleteDiscussion: (postId: string, discussionId: string) => void;
+  ) => Promise<boolean>;
+  deleteDiscussion: (postId: string, discussionId: string) => Promise<boolean>;
 
-  addReply: (postId: string, discussionId: string, author: string, content: string) => void;
-  updateReply: (postId: string, discussionId: string, replyId: string, content: string) => void;
-  deleteReply: (postId: string, discussionId: string, replyId: string) => void;
+  addReply: (postId: string, discussionId: string, author: string, content: string) => Promise<boolean>;
+  updateReply: (postId: string, discussionId: string, replyId: string, content: string) => Promise<boolean>;
+  deleteReply: (postId: string, discussionId: string, replyId: string) => Promise<boolean>;
 
-  addFolder: (course: string, name: string) => void;
-  renameFolder: (folderId: string, name: string) => void;
-  moveFolder: (folderId: string, direction: -1 | 1) => void;
-  deleteFolders: (folderIds: string[]) => void;
+  addFolder: (course: string, name: string) => Promise<boolean>;
+  renameFolder: (folderId: string, name: string) => Promise<boolean>;
+  moveFolder: (folderId: string, direction: -1 | 1) => Promise<boolean>;
+  deleteFolders: (folderIds: string[]) => Promise<boolean>;
   selectFolder: (course: string, folderId: string | null) => void;
 };
 
-const timestamp = () => new Date().toISOString();
-
-const answersKey = (kind: Role) =>
-  kind === "INSTRUCTOR" ? "instructorAnswers" : "studentAnswers";
-
-function newEntry(author: string, content: string): Entry {
-  return { _id: crypto.randomUUID(), author, createdAt: timestamp(), content };
+function errorMessage(error: unknown) {
+  if (axios.isAxiosError(error)) {
+    const message = (error.response?.data as { message?: string } | undefined)?.message;
+    if (message) return message;
+    if (!error.response) return "Can't reach the server. Is it running?";
+    return `The server returned an error (${error.response.status}).`;
+  }
+  return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-function mapPost(posts: Post[], postId: string, update: (post: Post) => Post) {
-  return posts.map((post) => (post._id === postId ? update(post) : post));
+// Replaces one post with the server's copy (or adds it, newest first)
+function putPost(posts: Post[], post: Post) {
+  return posts.some((p) => p._id === post._id)
+    ? posts.map((p) => (p._id === post._id ? post : p))
+    : [post, ...posts];
 }
 
-// New activity (answer, discussion, reply) makes the post unread again for everyone but its author
-function withActivity(post: Post, author: string): Post {
-  return { ...post, readBy: [author] };
+// Replaces every folder of one course with the server's list
+function putCourseFolders(folders: Folder[], course: string, courseFolders: Folder[]) {
+  return [...folders.filter((f) => f.course !== course), ...courseFolders];
 }
 
-function mapDiscussion(
-  posts: Post[],
-  postId: string,
-  discussionId: string,
-  update: (discussion: Discussion) => Discussion,
-) {
-  return mapPost(posts, postId, (post) => ({
-    ...post,
-    discussions: post.discussions.map((d) => (d._id === discussionId ? update(d) : d)),
-  }));
-}
+export const usePazzaStore = create<PazzaStore>((set, get) => {
+  // Runs a server call. On failure: keeps the store as it was, shows the error, returns undefined.
+  async function attempt<T>(call: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await call();
+    } catch (error) {
+      set({ error: errorMessage(error) });
+      return undefined;
+    }
+  }
 
-export const usePazzaStore = create<PazzaStore>((set) => ({
-  // JSON infers plain strings ("QUESTION" -> string) and never[] for empty arrays
-  posts: postsJson as unknown as Post[],
-  folders: foldersJson as Folder[],
-  selectedFolder: {},
+  // Sends a change to one post and stores the updated post the server returns
+  async function savePost(call: () => Promise<Post>) {
+    const post = await attempt(call);
+    if (!post) return false;
+    set((state) => ({ posts: putPost(state.posts, post) }));
+    return true;
+  }
 
-  // ---------- posts ----------
-  addPost: (post) => {
-    const created: Post = {
-      ...post,
-      _id: crypto.randomUUID(),
-      createdAt: timestamp(),
-      views: 1,
-      viewedBy: [post.author],
-      readBy: [post.author],
-      studentAnswers: [],
-      instructorAnswers: [],
-      discussions: [],
-    };
-    set((state) => ({ posts: [created, ...state.posts] }));
-    return created;
-  },
-  updatePost: (postId, changes) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({ ...post, ...changes })),
-    })),
-  deletePost: (postId) =>
-    set((state) => ({ posts: state.posts.filter((post) => post._id !== postId) })),
-  // Opening a post marks it read; the first visit by a user also counts a view
-  markViewed: (postId, userId) =>
-    set((state) => {
-      const post = state.posts.find((p) => p._id === postId);
-      if (!post) return state;
-      const firstView = !post.viewedBy.includes(userId);
-      const unread = !post.readBy.includes(userId);
-      if (!firstView && !unread) return state;
-      return {
-        posts: mapPost(state.posts, postId, (p) => ({
-          ...p,
-          views: firstView ? p.views + 1 : p.views,
-          viewedBy: firstView ? [...p.viewedBy, userId] : p.viewedBy,
-          readBy: unread ? [...p.readBy, userId] : p.readBy,
-        })),
-      };
-    }),
+  return {
+    posts: [],
+    folders: [],
+    people: {},
+    loaded: {},
+    error: null,
+    selectedFolder: {},
 
-  // ---------- answers ----------
-  addAnswer: (postId, kind, author, content) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({
-        ...withActivity(post, author),
-        [answersKey(kind)]: [...post[answersKey(kind)], newEntry(author, content)],
-      })),
-    })),
-  updateAnswer: (postId, kind, answerId, content) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({
-        ...post,
-        [answersKey(kind)]: post[answersKey(kind)].map((a) =>
-          a._id === answerId ? { ...a, content } : a,
-        ),
-      })),
-    })),
-  deleteAnswer: (postId, kind, answerId) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({
-        ...post,
-        [answersKey(kind)]: post[answersKey(kind)].filter((a) => a._id !== answerId),
-      })),
-    })),
-
-  // ---------- follow-up discussions ----------
-  addDiscussion: (postId, author, content) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({
-        ...withActivity(post, author),
-        discussions: [
-          ...post.discussions,
-          { ...newEntry(author, content), resolved: false, replies: [] },
-        ],
-      })),
-    })),
-  updateDiscussion: (postId, discussionId, changes) =>
-    set((state) => ({
-      posts: mapDiscussion(state.posts, postId, discussionId, (d) => ({ ...d, ...changes })),
-    })),
-  deleteDiscussion: (postId, discussionId) =>
-    set((state) => ({
-      posts: mapPost(state.posts, postId, (post) => ({
-        ...post,
-        discussions: post.discussions.filter((d) => d._id !== discussionId),
-      })),
-    })),
-
-  // ---------- replies ----------
-  addReply: (postId, discussionId, author, content) =>
-    set((state) => ({
-      posts: mapPost(
-        mapDiscussion(state.posts, postId, discussionId, (d) => ({
-          ...d,
-          replies: [...d.replies, newEntry(author, content)],
-        })),
-        postId,
-        (post) => withActivity(post, author),
-      ),
-    })),
-  updateReply: (postId, discussionId, replyId, content) =>
-    set((state) => ({
-      posts: mapDiscussion(state.posts, postId, discussionId, (d) => ({
-        ...d,
-        replies: d.replies.map((r) => (r._id === replyId ? { ...r, content } : r)),
-      })),
-    })),
-  deleteReply: (postId, discussionId, replyId) =>
-    set((state) => ({
-      posts: mapDiscussion(state.posts, postId, discussionId, (d) => ({
-        ...d,
-        replies: d.replies.filter((r) => r._id !== replyId),
-      })),
-    })),
-
-  // ---------- folders ----------
-  addFolder: (course, name) =>
-    set((state) => ({
-      folders: [...state.folders, { _id: crypto.randomUUID(), course, name }],
-    })),
-  renameFolder: (folderId, name) =>
-    set((state) => ({
-      folders: state.folders.map((f) => (f._id === folderId ? { ...f, name } : f)),
-    })),
-  // Swap a folder with its neighbour in the same course (the array order is the display order)
-  moveFolder: (folderId, direction) =>
-    set((state) => {
-      const folder = state.folders.find((f) => f._id === folderId);
-      if (!folder) return state;
-      const courseIndexes = state.folders
-        .map((f, index) => (f.course === folder.course ? index : -1))
-        .filter((index) => index !== -1);
-      const position = courseIndexes.indexOf(state.folders.indexOf(folder));
-      const from = courseIndexes[position];
-      const to = courseIndexes[position + direction];
-      if (to === undefined) return state;
-      const folders = [...state.folders];
-      [folders[from], folders[to]] = [folders[to], folders[from]];
-      return { folders };
-    }),
-  // Deleting a folder also removes it from every post and from the active filter
-  deleteFolders: (folderIds) =>
-    set((state) => ({
-      folders: state.folders.filter((f) => !folderIds.includes(f._id)),
-      posts: state.posts.map((post) =>
-        post.folders.some((id) => folderIds.includes(id))
-          ? { ...post, folders: post.folders.filter((id) => !folderIds.includes(id)) }
-          : post,
-      ),
-      selectedFolder: Object.fromEntries(
-        Object.entries(state.selectedFolder).map(([course, id]) => [
-          course,
-          id && folderIds.includes(id) ? null : id,
+    // ---------- loading ----------
+    loadCourse: async (course) => {
+      const result = await attempt(() =>
+        Promise.all([
+          client.findPostsForCourse(course),
+          client.findFoldersForCourse(course),
+          usersClient.findUsersForCourse(course),
         ]),
-      ),
-    })),
-  selectFolder: (course, folderId) =>
-    set((state) => ({ selectedFolder: { ...state.selectedFolder, [course]: folderId } })),
-}));
+      );
+      if (!result) return;
+      const [posts, folders, people] = result;
+      set((state) => ({
+        posts: [...state.posts.filter((p) => p.course !== course), ...posts],
+        folders: putCourseFolders(state.folders, course, folders),
+        people: { ...state.people, [course]: people },
+        loaded: { ...state.loaded, [course]: true },
+      }));
+    },
+    clearError: () => set({ error: null }),
+
+    // ---------- posts ----------
+    addPost: async (post) => {
+      const created = await attempt(() => client.createPost(post));
+      if (created) set((state) => ({ posts: putPost(state.posts, created) }));
+      return created;
+    },
+    updatePost: (postId, changes) => savePost(() => client.updatePost(postId, changes)),
+    deletePost: async (postId) => {
+      const deleted = await attempt(() => client.deletePost(postId).then(() => true));
+      if (deleted) set((state) => ({ posts: state.posts.filter((post) => post._id !== postId) }));
+      return !!deleted;
+    },
+    // Opening a post marks it read; the first visit by a user also counts a view.
+    // Only asks the server when something would change.
+    markViewed: async (postId, userId) => {
+      const post = get().posts.find((p) => p._id === postId);
+      if (!post || (post.viewedBy.includes(userId) && post.readBy.includes(userId))) return;
+      await savePost(() => client.markViewed(postId, userId));
+    },
+
+    // ---------- answers ----------
+    addAnswer: (postId, kind, author, content) =>
+      savePost(() => client.addAnswer(postId, kind, author, content)),
+    updateAnswer: (postId, kind, answerId, content) =>
+      savePost(() => client.updateAnswer(postId, kind, answerId, content)),
+    deleteAnswer: (postId, kind, answerId) =>
+      savePost(() => client.deleteAnswer(postId, kind, answerId)),
+
+    // ---------- follow-up discussions ----------
+    addDiscussion: (postId, author, content) =>
+      savePost(() => client.addDiscussion(postId, author, content)),
+    updateDiscussion: (postId, discussionId, changes) =>
+      savePost(() => client.updateDiscussion(postId, discussionId, changes)),
+    deleteDiscussion: (postId, discussionId) =>
+      savePost(() => client.deleteDiscussion(postId, discussionId)),
+
+    // ---------- replies ----------
+    addReply: (postId, discussionId, author, content) =>
+      savePost(() => client.addReply(postId, discussionId, author, content)),
+    updateReply: (postId, discussionId, replyId, content) =>
+      savePost(() => client.updateReply(postId, discussionId, replyId, content)),
+    deleteReply: (postId, discussionId, replyId) =>
+      savePost(() => client.deleteReply(postId, discussionId, replyId)),
+
+    // ---------- folders ----------
+    addFolder: async (course, name) => {
+      const folder = await attempt(() => client.createFolder(course, name));
+      if (!folder) return false;
+      set((state) => ({ folders: [...state.folders, folder] }));
+      return true;
+    },
+    renameFolder: async (folderId, name) => {
+      const folder = await attempt(() => client.renameFolder(folderId, name));
+      if (!folder) return false;
+      set((state) => ({ folders: state.folders.map((f) => (f._id === folderId ? folder : f)) }));
+      return true;
+    },
+    // Swaps a folder with its neighbour in the same course; the server returns the new order
+    moveFolder: async (folderId, direction) => {
+      const folder = get().folders.find((f) => f._id === folderId);
+      if (!folder) return false;
+      const folders = await attempt(() => client.moveFolder(folderId, direction));
+      if (!folders) return false;
+      set((state) => ({ folders: putCourseFolders(state.folders, folder.course, folders) }));
+      return true;
+    },
+    // The server also removes the folders from every post; mirror that here, and clear the
+    // active filter if it was one of them. If a delete fails, reload the course to stay in sync.
+    deleteFolders: async (folderIds) => {
+      const deleted = await attempt(() =>
+        Promise.all(folderIds.map((id) => client.deleteFolder(id))).then(() => true),
+      );
+      if (!deleted) {
+        const course = get().folders.find((f) => folderIds.includes(f._id))?.course;
+        if (course) await get().loadCourse(course);
+        return false;
+      }
+      set((state) => ({
+        folders: state.folders.filter((f) => !folderIds.includes(f._id)),
+        posts: state.posts.map((post) =>
+          post.folders.some((id) => folderIds.includes(id))
+            ? { ...post, folders: post.folders.filter((id) => !folderIds.includes(id)) }
+            : post,
+        ),
+        selectedFolder: Object.fromEntries(
+          Object.entries(state.selectedFolder).map(([course, id]) => [
+            course,
+            id && folderIds.includes(id) ? null : id,
+          ]),
+        ),
+      }));
+      return true;
+    },
+    selectFolder: (course, folderId) =>
+      set((state) => ({ selectedFolder: { ...state.selectedFolder, [course]: folderId } })),
+  };
+});

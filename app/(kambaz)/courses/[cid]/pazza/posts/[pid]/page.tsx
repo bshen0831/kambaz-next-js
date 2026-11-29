@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { usePazzaStore, type Post, type PostType } from "../../../../../store/pazzaStore";
 import { useAccountContext } from "../../../../../account/AccountContext";
-import { canModify, canSeePost, useCourseAccess, userName, userRole } from "../../users";
+import { canModify, canSeePost, useCourseAccess, usePeople, userName, userRole } from "../../users";
 import ActionsMenu from "../../components/ActionsMenu";
 import AnswerSection from "../../components/AnswerSection";
 import FollowupDiscussions from "../../components/FollowupDiscussions";
@@ -20,6 +20,7 @@ export default function PostScreen() {
     const { currentUser } = useAccountContext();
     const post = usePazzaStore((state) => state.posts.find((p) => p._id === pid));
     const markViewed = usePazzaStore((state) => state.markViewed);
+    const loaded = usePazzaStore((state) => state.loaded[cid] ?? false);
     const access = useCourseAccess(cid);
 
     const visible = !!post && post.course === cid && canSeePost(post, currentUser, access);
@@ -29,6 +30,14 @@ export default function PostScreen() {
     useEffect(() => {
         if (visible && userId) markViewed(pid, userId);
     }, [visible, pid, userId, markViewed]);
+
+    if (!post && !loaded) {
+        return (
+            <div id="wd-pazza-post">
+                <p className="wd-pazza-empty">Loading post…</p>
+            </div>
+        );
+    }
 
     if (!post || !visible) {
         return (
@@ -52,13 +61,15 @@ function PostDetails({ post }: { post: Post }) {
     const allFolders = usePazzaStore((state) => state.folders);
     const [editing, setEditing] = useState(false);
     const access = useCourseAccess(post.course);
+    const people = usePeople(post.course);
 
     const folders = allFolders.filter((folder) => post.folders.includes(folder._id));
     const allowed = canModify(post.author, currentUser, access);
 
+    // Leave first so the page doesn't flash "Post not found"; a failed delete shows an error
     const remove = () => {
         router.push(`/courses/${post.course}/pazza`);
-        deletePost(post._id);
+        void deletePost(post._id);
     };
 
     return (
@@ -108,8 +119,8 @@ function PostDetails({ post }: { post: Post }) {
                                     )}
                                 </div>
                                 <span className="wd-pazza-author">
-                                    Posted by {userName(post.author, currentUser)}{" "}
-                                    <RoleTag role={userRole(post.author, currentUser)} /> ·{" "}
+                                    Posted by {userName(post.author, currentUser, people)}{" "}
+                                    <RoleTag role={userRole(post.author, currentUser, people)} /> ·{" "}
                                     <TimeStamp iso={post.createdAt} />
                                 </span>
                             </footer>
@@ -140,6 +151,7 @@ function PostEditForm({ post, onDone }: { post: Post; onDone: () => void }) {
     const [details, setDetails] = useState(post.details);
     const [folderIds, setFolderIds] = useState(post.folders);
     const [submitted, setSubmitted] = useState(false);
+    const [saving, setSaving] = useState(false);
 
     const errors = {
         folders: folderIds.length === 0,
@@ -147,12 +159,14 @@ function PostEditForm({ post, onDone }: { post: Post; onDone: () => void }) {
         details: isBlankHtml(details),
     };
 
-    const save = (event: FormEvent<HTMLFormElement>) => {
+    const save = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         setSubmitted(true);
-        if (Object.values(errors).some(Boolean)) return;
-        updatePost(post._id, { type, summary: summary.trim(), details, folders: folderIds });
-        onDone();
+        if (saving || Object.values(errors).some(Boolean)) return;
+        setSaving(true);
+        const saved = await updatePost(post._id, { type, summary: summary.trim(), details, folders: folderIds });
+        setSaving(false);
+        if (saved) onDone();
     };
 
     return (
@@ -194,7 +208,7 @@ function PostEditForm({ post, onDone }: { post: Post; onDone: () => void }) {
             {submitted && errors.folders && <p className="wd-pazza-error">Select at least one folder.</p>}
 
             <div className="wd-pazza-form-buttons">
-                <button type="submit" className="wd-pazza-primary-btn">
+                <button type="submit" className="wd-pazza-primary-btn" disabled={saving}>
                     Save
                 </button>
                 <button type="button" className="wd-pazza-secondary-btn" onClick={onDone}>

@@ -7,7 +7,7 @@ import { usePazzaStore, type Post } from "../../../../store/pazzaStore";
 import { useAccountContext } from "../../../../account/AccountContext";
 import { postGroup, useNow } from "../dates";
 import { htmlToText } from "../html";
-import { canSeePost, useCourseAccess, userRole } from "../users";
+import { canSeePost, useCourseAccess, usePeople, userRole } from "../users";
 import PostListItem from "./PostListItem";
 
 export default function PostListSidebar() {
@@ -17,6 +17,8 @@ export default function PostListSidebar() {
     const allFolders = usePazzaStore((state) => state.folders);
     const selectedFolder = usePazzaStore((state) => state.selectedFolder[cid] ?? null);
     const selectFolder = usePazzaStore((state) => state.selectFolder);
+    const loaded = usePazzaStore((state) => state.loaded[cid] ?? false);
+    const people = usePeople(cid);
     const access = useCourseAccess(cid);
     const [collapsed, setCollapsed] = useState(false);
     const [search, setSearch] = useState("");
@@ -96,7 +98,9 @@ export default function PostListSidebar() {
                     </p>
                 )}
 
-                {now !== null && posts.length === 0 && (
+                {!loaded && <p className="wd-pazza-empty">Loading posts…</p>}
+
+                {loaded && now !== null && posts.length === 0 && (
                     <p className="wd-pazza-empty">
                         {query || selectedFolder ? "No posts match." : "No posts yet."}
                     </p>
@@ -111,7 +115,7 @@ export default function PostListSidebar() {
                                     key={post._id}
                                     post={post}
                                     cid={cid}
-                                    authorRole={userRole(post.author, currentUser)}
+                                    authorRole={userRole(post.author, currentUser, people)}
                                     selected={post._id === pid}
                                     unread={!!currentUser && !post.readBy.includes(currentUser._id)}
                                 />

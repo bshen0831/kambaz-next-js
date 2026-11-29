@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useAccountContext } from "../../../../account/AccountContext";
-import { useEnrollmentsStore } from "../../../../store/enrollmentsStore";
 import {
     INSTRUCTORS_AUDIENCE,
     usePazzaStore,
@@ -14,7 +13,7 @@ import {
 import FolderCheckboxes from "../components/FolderCheckboxes";
 import RichTextEditor from "../components/RichTextEditor";
 import { isBlankHtml } from "../html";
-import { displayName, findUser, isInstructor, useCourseAccess } from "../users";
+import { displayName, isInstructor, useCourseAccess, usePeople } from "../users";
 
 export default function NewPost() {
     const { cid } = useParams<{ cid: string }>();
@@ -26,7 +25,7 @@ export default function NewPost() {
     const allFolders = usePazzaStore((state) => state.folders);
     const selectedFolder = usePazzaStore((state) => state.selectedFolder[cid] ?? null);
     const addPost = usePazzaStore((state) => state.addPost);
-    const enrollments = useEnrollmentsStore((state) => state.enrollments);
+    const people = usePeople(cid);
     const folders = allFolders.filter((folder) => folder.course === cid);
 
     const [type, setType] = useState<PostType>("QUESTION");
@@ -37,12 +36,10 @@ export default function NewPost() {
     const [summary, setSummary] = useState("");
     const [details, setDetails] = useState("");
     const [submitted, setSubmitted] = useState(false);
+    const [saving, setSaving] = useState(false);
 
     // everyone enrolled in this course except the author (students and instructors)
-    const courseUsers = enrollments
-        .filter((enrollment) => enrollment.course === cid && enrollment.user !== currentUser?._id)
-        .map((enrollment) => findUser(enrollment.user, currentUser))
-        .filter((user) => user !== undefined);
+    const courseUsers = people.filter((person) => person._id !== currentUser?._id);
 
     const errors = {
         visibleTo: visibility === "INDIVIDUAL" && visibleTo.length === 0,
@@ -53,11 +50,12 @@ export default function NewPost() {
     const show = (error: boolean) => submitted && error;
 
     // a real submit handler: pressing Enter in Summary no longer reloads the page
-    const submit = (event: FormEvent<HTMLFormElement>) => {
+    const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         setSubmitted(true);
-        if (!currentUser || !access.member || Object.values(errors).some(Boolean)) return;
-        const post = addPost({
+        if (saving || !currentUser || !access.member || Object.values(errors).some(Boolean)) return;
+        setSaving(true);
+        const post = await addPost({
             course: cid,
             type,
             summary: summary.trim(),
@@ -67,7 +65,8 @@ export default function NewPost() {
             visibility,
             visibleTo: visibility === "INDIVIDUAL" ? visibleTo : [],
         });
-        router.push(`${base}/posts/${post._id}`);
+        setSaving(false);
+        if (post) router.push(`${base}/posts/${post._id}`);
     };
 
     return (
@@ -213,7 +212,7 @@ export default function NewPost() {
 
             {/* ---------- Buttons ---------- */}
             <div className="wd-pazza-form-buttons">
-                <button type="submit" id="wd-pazza-post-btn" className="wd-pazza-primary-btn" disabled={!access.member}>
+                <button type="submit" id="wd-pazza-post-btn" className="wd-pazza-primary-btn" disabled={!access.member || saving}>
                     {type === "QUESTION" ? "Post My Question!" : "Post My Note!"}
                 </button>
                 <Link href={base} id="wd-pazza-cancel-btn" className="wd-pazza-secondary-btn">

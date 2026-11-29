@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { usePazzaStore, type Answer, type Post, type Role } from "../../../../store/pazzaStore";
 import { useAccountContext } from "../../../../account/AccountContext";
-import { canModify, useCourseAccess, userName } from "../users";
+import { canModify, useCourseAccess, usePeople, userName } from "../users";
 import ActionsMenu from "./ActionsMenu";
 import RichText from "./RichText";
 import TextComposer from "./TextComposer";
@@ -63,6 +63,7 @@ function AnswerItem({ post, kind, answer }: { post: Post; kind: Role; answer: An
     const deleteAnswer = usePazzaStore((state) => state.deleteAnswer);
     const [editing, setEditing] = useState(false);
     const access = useCourseAccess(post.course);
+    const people = usePeople(post.course);
     const allowed = canModify(answer.author, currentUser, access);
 
     if (editing) {
@@ -74,9 +75,10 @@ function AnswerItem({ post, kind, answer }: { post: Post; kind: Role; answer: An
                     minHeight={96}
                     initialValue={answer.content}
                     submitLabel="Save"
-                    onSubmit={(content) => {
-                        updateAnswer(postId, kind, answer._id, content);
-                        setEditing(false);
+                    onSubmit={async (content) => {
+                        const saved = await updateAnswer(postId, kind, answer._id, content);
+                        if (saved) setEditing(false);
+                        return saved;
                     }}
                     onCancel={() => setEditing(false)}
                 />
@@ -103,7 +105,7 @@ function AnswerItem({ post, kind, answer }: { post: Post; kind: Role; answer: An
                     )}
                 </div>
                 <span className="wd-pazza-author">
-                    ~ {userName(answer.author, currentUser)} · <TimeStamp iso={answer.createdAt} />
+                    ~ {userName(answer.author, currentUser, people)} · <TimeStamp iso={answer.createdAt} />
                 </span>
             </footer>
         </div>

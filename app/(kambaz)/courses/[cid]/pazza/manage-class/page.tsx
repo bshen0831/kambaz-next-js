@@ -30,6 +30,8 @@ export default function ManageClass() {
     const [addError, setAddError] = useState("");
     const [selected, setSelected] = useState<string[]>([]);
     const [editing, setEditing] = useState<{ id: string; name: string; error: string } | null>(null);
+    // true while a change is being saved, so a double click can't send it twice
+    const [busy, setBusy] = useState(false);
 
     // Only this course's instructors may see this screen, even if the URL is typed in directly
     if (!access.instructor) {
@@ -44,17 +46,27 @@ export default function ManageClass() {
         );
     }
 
-    const add = (event: FormEvent<HTMLFormElement>) => {
+    // Runs one server change at a time
+    const whileBusy = async (change: () => Promise<boolean>) => {
+        if (busy) return false;
+        setBusy(true);
+        try {
+            return await change();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const add = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const name = newName.trim();
         const error = validateFolderName(name, folders);
         setAddError(error);
         if (error) return;
-        addFolder(cid, name);
-        setNewName("");
+        if (await whileBusy(() => addFolder(cid, name))) setNewName("");
     };
 
-    const save = () => {
+    const save = async () => {
         if (!editing) return;
         const name = editing.name.trim();
         const error = validateFolderName(name, folders, editing.id);
@@ -62,19 +74,22 @@ export default function ManageClass() {
             setEditing({ ...editing, error });
             return;
         }
-        renameFolder(editing.id, name);
-        setEditing(null);
+        if (await whileBusy(() => renameFolder(editing.id, name))) setEditing(null);
     };
+
+    const move = (folderId: string, direction: -1 | 1) => whileBusy(() => moveFolder(folderId, direction));
 
     const toggleSelected = (folderId: string, checked: boolean) =>
         setSelected(checked ? [...selected, folderId] : selected.filter((id) => id !== folderId));
 
-    const removeSelected = () => {
+    const removeSelected = async () => {
         const count = selected.length;
         const message = `Delete ${count} folder${count === 1 ? "" : "s"}? Posts stay, but lose these folder tags.`;
         if (!window.confirm(message)) return;
-        deleteFolders(selected);
-        if (editing && selected.includes(editing.id)) setEditing(null);
+        const ids = selected;
+        await whileBusy(() => deleteFolders(ids));
+        // clear the selection either way: on failure the course was reloaded from the server
+        if (editing && ids.includes(editing.id)) setEditing(null);
         setSelected([]);
     };
 
@@ -100,7 +115,7 @@ export default function ManageClass() {
                     value={newName}
                     onChange={(event) => setNewName(event.target.value)}
                 />
-                <button type="submit" id="wd-pazza-add-folder-btn" className="wd-pazza-primary-btn">
+                <button type="submit" id="wd-pazza-add-folder-btn" className="wd-pazza-primary-btn" disabled={busy}>
                     Add Folder
                 </button>
             </form>
@@ -138,7 +153,7 @@ export default function ManageClass() {
                                         />
                                         {editing.error && <p className="wd-pazza-error">{editing.error}</p>}
                                     </div>
-                                    <button type="button" className="wd-pazza-primary-btn" onClick={save}>
+                                    <button type="button" className="wd-pazza-primary-btn" disabled={busy} onClick={save}>
                                         Save
                                     </button>
                                     <button
@@ -156,8 +171,8 @@ export default function ManageClass() {
                                         type="button"
                                         className="wd-pazza-secondary-btn"
                                         aria-label={`Move ${folder.name} up`}
-                                        disabled={index === 0}
-                                        onClick={() => moveFolder(folder._id, -1)}
+                                        disabled={busy || index === 0}
+                                        onClick={() => move(folder._id, -1)}
                                     >
                                         ▲
                                     </button>
@@ -165,8 +180,8 @@ export default function ManageClass() {
                                         type="button"
                                         className="wd-pazza-secondary-btn"
                                         aria-label={`Move ${folder.name} down`}
-                                        disabled={index === folders.length - 1}
-                                        onClick={() => moveFolder(folder._id, 1)}
+                                        disabled={busy || index === folders.length - 1}
+                                        onClick={() => move(folder._id, 1)}
                                     >
                                         ▼
                                     </button>
@@ -188,7 +203,7 @@ export default function ManageClass() {
                 type="button"
                 id="wd-pazza-delete-folders-btn"
                 className="wd-pazza-danger-btn"
-                disabled={selected.length === 0}
+                disabled={busy || selected.length === 0}
                 onClick={removeSelected}
             >
                 Delete selected folders{selected.length > 0 ? ` (${selected.length})` : ""}

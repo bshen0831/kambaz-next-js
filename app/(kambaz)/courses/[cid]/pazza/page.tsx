@@ -2,13 +2,13 @@
 
 import { useParams } from "next/navigation";
 import { useAccountContext, type User } from "../../../account/AccountContext";
-import { useEnrollmentsStore } from "../../../store/enrollmentsStore";
 import { usePazzaStore, type Post, type Role } from "../../../store/pazzaStore";
-import { canSeePost, findUser, useCourseAccess, userRole } from "./users";
+import type { Person } from "../../../users/client";
+import { canSeePost, useCourseAccess, usePeople, userRole } from "./users";
 
 // "Responses" = answers + follow-up discussions + replies written by that role
-function countResponses(posts: Post[], role: Role, currentUser: User | null) {
-    const byRole = (author: string) => userRole(author, currentUser) === role;
+function countResponses(posts: Post[], role: Role, currentUser: User | null, people: Person[]) {
+    const byRole = (author: string) => userRole(author, currentUser, people) === role;
     let count = 0;
     for (const post of posts) {
         count += role === "INSTRUCTOR" ? post.instructorAnswers.length : post.studentAnswers.length;
@@ -24,7 +24,7 @@ export default function ClassAtAGlance() {
     const { cid } = useParams<{ cid: string }>();
     const { currentUser } = useAccountContext();
     const allPosts = usePazzaStore((state) => state.posts);
-    const enrollments = useEnrollmentsStore((state) => state.enrollments);
+    const people = usePeople(cid);
     const access = useCourseAccess(cid);
 
     // only this course's posts that the current user is allowed to see
@@ -39,12 +39,9 @@ export default function ClassAtAGlance() {
             post.studentAnswers.length === 0 &&
             post.instructorAnswers.length === 0,
     ).length;
-    const instructorResponses = countResponses(posts, "INSTRUCTOR", currentUser);
-    const studentResponses = countResponses(posts, "STUDENT", currentUser);
-    const studentsEnrolled = enrollments.filter(
-        (enrollment) =>
-            enrollment.course === cid && findUser(enrollment.user, currentUser)?.role === "STUDENT",
-    ).length;
+    const instructorResponses = countResponses(posts, "INSTRUCTOR", currentUser, people);
+    const studentResponses = countResponses(posts, "STUDENT", currentUser, people);
+    const studentsEnrolled = people.filter((person) => person.role === "STUDENT").length;
 
     return (
         <div id="wd-pazza-class-at-a-glance">
