@@ -16,6 +16,7 @@ These changes turn the Pazza skeleton into a working Q&A board:
    - A new answer, discussion or reply marks the post unread again for everyone else (sections 1 and 2).
    - The textareas were replaced by a TipTap rich text editor, and stored HTML is sanitized with DOMPurify before it's shown (section 5).
 3. **Saved in MongoDB.** Posts, folders, users and enrollments are read from and written to MongoDB through the server (section 9). `posts.json` and `folders.json` were deleted from the front end.
+4. **Spec gaps closed.** Nested replies, default folders for new courses, server-side permission checks, non-overlapping date groups, a saved folder filter, and the course name after a reload (section 10).
 
 ## 1. Data moved to JSON (`app/(kambaz)/database/`)
 
@@ -175,7 +176,7 @@ All rules come from `useCourseAccess(course)` in `users.ts`, which returns two f
 
 - ~~Nothing is saved.~~ Fixed in round 3: everything is stored in MongoDB.
 - **Authors who aren't enrolled** (for example after they unenroll or are deleted) show as "Unknown user", because names come from the course's enrolled people.
-- **The server doesn't check permissions yet.** The rules in section 4 are enforced only in the browser. The API accepts any change from anyone, and it returns private posts to everyone.
+- ~~**The server doesn't check permissions yet.**~~ Fixed in round 4: the server enforces the section 4 rules (section 10).
 - **Not done:** the other Manage Class tabs, dragging to reorder folders, and images or file uploads in the editor.
 - **Rich text appears just after page load** on a full reload, because sanitizing needs the browser. Client-side navigation shows it immediately.
 - **Non-members can still read** a course's class-wide posts; only writing is blocked.
@@ -280,3 +281,35 @@ Routes. Every route that changes a post returns the whole updated post, or `404`
   - an instructor deletes a post
   - an error banner appears when the server is down
 - An enrollment survived a server restart.
+
+## 10. Round 4: spec gaps
+
+### Replies to replies
+- Every reply has a **Reply** button that opens a reply box; answers are indented under the reply they answer.
+- Replies are still one flat list per discussion. Each reply has a `parent`: the `_id` of the reply it answers, or `null` for a reply to the discussion. Older replies have no `parent` and show directly under the discussion, so no migration is needed.
+- `POST /api/posts/:pid/discussions/:did/replies` takes an optional `parent`. A `parent` that isn't in the discussion gives 404.
+- Deleting a reply also deletes every reply under it.
+
+### Default folders
+- A new course starts with hw1–hw6, project, exam, logistics, other and office_hours (`DEFAULT_FOLDER_NAMES` in `Kambaz/Folders/dao.ts`).
+- `npm run migrate` also gives these folders to any existing course that has none. Courses that already have folders are left alone.
+
+### Permissions on the server
+- `Kambaz/Pazza/access.ts` (new) applies the section 4 rules on the server, using the signed-in user from the session.
+- The author of a post, answer, discussion or reply, and the user in `/view`, always come from the session. An `author` or `userId` in the request body is ignored.
+- Answers 401 when nobody is signed in and 403 when the user isn't allowed. A post the user can't see answers 404.
+- `GET /api/courses/:cid/posts` leaves out private posts the user can't see.
+- Only the course's instructors can add, rename, move or delete its folders.
+
+### Front end
+- **Date groups** no longer overlap: Today, Yesterday, This Week (the earlier days of the current Monday–Sunday week), Last Week (the previous Monday–Sunday week), then one group per older week.
+- **Saved UI state:** the folder filter and whether the List of Posts is hidden are kept in this browser's `localStorage` (key `pazza-ui`, via zustand `persist`). The Pazza layout loads them once the page is in the browser, so there are no hydration mismatches. A saved filter for a folder that has since been deleted is cleared.
+- **Course name after a reload:** if the Dashboard hasn't loaded the course list, the navigation bar asks the server for the course (`GET /api/courses/:cid`, new).
+
+### Verified
+- Front-end `tsc` (apart from a stale generated file under `.next/`) and `eslint` are clean, as is `tsc` on the server.
+- Against a temporary MongoDB:
+  - the default folders and the migration, including that a second run changes nothing
+  - nested replies, and that deleting a reply deletes the replies under it
+  - 28 checks over HTTP as an instructor, two students, an instructor from another course, and someone not signed in
+- The date groups were checked for each day across three different "today"s (Monday, Wednesday and Sunday).

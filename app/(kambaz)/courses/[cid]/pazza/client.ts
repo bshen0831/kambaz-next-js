@@ -101,10 +101,11 @@ export const addReply = async (
     discussionId: string,
     author: string,
     content: string,
+    parent: string | null = null, // the reply being answered; null = reply to the discussion
 ): Promise<Post> => {
     const { data } = await axiosWithCredentials.post(
         `${POSTS_API}/${postId}/discussions/${discussionId}/replies`,
-        { author, content },
+        { author, content, parent },
     );
     return data;
 };

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { usePazzaStore, type Discussion, type Entry, type Post } from "../../../../store/pazzaStore";
+import { usePazzaStore, type Discussion, type Entry, type Post, type Reply } from "../../../../store/pazzaStore";
 import { useAccountContext } from "../../../../account/AccountContext";
 import { canModify, useCourseAccess, usePeople, userName, userRole, type CourseAccess } from "../users";
 import type { Person } from "../../../../users/client";
@@ -97,17 +97,19 @@ function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussi
                 onDelete={() => deleteDiscussion(postId, discussion._id)}
             />
 
-            {discussion.replies.map((reply) => (
-                <div key={reply._id} className="wd-pazza-reply">
-                    <Message
-                        entry={reply}
-                        access={access}
-                        people={people}
-                        itemName="reply"
-                        onSave={(content) => updateReply(postId, discussion._id, reply._id, content)}
-                        onDelete={() => deleteReply(postId, discussion._id, reply._id)}
-                    />
-                </div>
+            {repliesTo(discussion.replies, null).map((reply) => (
+                <ReplyItem
+                    key={reply._id}
+                    reply={reply}
+                    allReplies={discussion.replies}
+                    access={access}
+                    people={people}
+                    onAdd={async (content, parent) =>
+                        !!currentUser && addReply(postId, discussion._id, currentUser._id, content, parent)
+                    }
+                    onSave={(replyId, content) => updateReply(postId, discussion._id, replyId, content)}
+                    onDelete={(replyId) => deleteReply(postId, discussion._id, replyId)}
+                />
             ))}
 
             {currentUser && access.member && (
@@ -122,6 +124,93 @@ function DiscussionItem({ post, discussion }: { post: Post; discussion: Discussi
                     />
                 </div>
             )}
+        </div>
+    );
+}
+
+// The replies directly under a reply (parent = its _id) or under the discussion (parent = null).
+// A reply whose parent no longer exists is shown directly under the discussion.
+function repliesTo(replies: Reply[], parent: string | null) {
+    const ids = new Set(replies.map((reply) => reply._id));
+    return replies.filter((reply) => {
+        const shownUnder = reply.parent && ids.has(reply.parent) ? reply.parent : null;
+        return shownUnder === parent;
+    });
+}
+
+// One reply, a Reply button that opens a field to answer it, and its own replies (nested)
+function ReplyItem({
+    reply,
+    allReplies,
+    access,
+    people,
+    onAdd,
+    onSave,
+    onDelete,
+}: {
+    reply: Reply;
+    allReplies: Reply[];
+    access: CourseAccess;
+    people: Person[];
+    onAdd: (content: string, parent: string) => Promise<boolean>;
+    onSave: (replyId: string, content: string) => Promise<boolean>;
+    onDelete: (replyId: string) => void;
+}) {
+    const { currentUser } = useAccountContext();
+    const [replying, setReplying] = useState(false);
+    const children = repliesTo(allReplies, reply._id);
+
+    return (
+        <div className="wd-pazza-reply">
+            <Message
+                entry={reply}
+                access={access}
+                people={people}
+                itemName={children.length > 0 ? "reply and the replies under it" : "reply"}
+                onSave={(content) => onSave(reply._id, content)}
+                onDelete={() => onDelete(reply._id)}
+            />
+
+            {currentUser &&
+                access.member &&
+                (replying ? (
+                    <div className="wd-pazza-reply-input">
+                        <TextComposer
+                            label={`Reply to ${userName(reply.author, currentUser, people)}`}
+                            hideLabel
+                            minHeight={40}
+                            placeholder="Reply to this reply"
+                            submitLabel="Reply"
+                            onSubmit={async (content) => {
+                                const saved = await onAdd(content, reply._id);
+                                if (saved) setReplying(false);
+                                return saved;
+                            }}
+                            onCancel={() => setReplying(false)}
+                        />
+                    </div>
+                ) : (
+                    <button
+                        type="button"
+                        className="wd-pazza-link-btn wd-pazza-reply-btn"
+                        onClick={() => setReplying(true)}
+                    >
+                        Reply
+                    </button>
+                ))}
+
+            {children.map((child) => (
+                <ReplyItem
+                    key={child._id}
+                    reply={child}
+                    allReplies={allReplies}
+                    access={access}
+                    people={people}
+                    onAdd={onAdd}
+                    onSave={onSave}
+                    onDelete={onDelete}
+                />
+            ))}
         </div>
     );
 }

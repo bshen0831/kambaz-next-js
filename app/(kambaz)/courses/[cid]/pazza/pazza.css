@@ -444,6 +444,17 @@
     margin-top: 10px;
 }
 
+/* "Reply" under each reply; opens a field to answer that reply */
+.wd-pazza-reply-btn {
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+/* deeply nested replies stop indenting so the text keeps a readable width */
+.wd-pazza-reply .wd-pazza-reply .wd-pazza-reply .wd-pazza-reply .wd-pazza-reply {
+    margin-left: 0;
+}
+
 /* ---------- 11. Class at a Glance ---------- */
 .wd-pazza-cgs-title {
     margin: 0 0 12px;

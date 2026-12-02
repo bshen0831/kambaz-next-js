@@ -2,6 +2,7 @@
 
 import axios from "axios";
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import * as client from "../courses/[cid]/pazza/client";
 import * as usersClient from "../users/client";
 import type { Person } from "../users/client";
@@ -23,7 +24,9 @@ export type Entry = {
 };
 
 export type Answer = Entry;
-export type Reply = Entry;
+// Replies are one flat list per discussion. parent is the _id of the reply being answered,
+// or null / missing for a reply to the discussion itself.
+export type Reply = Entry & { parent?: string | null };
 
 export type Discussion = Entry & {
   resolved: boolean;
@@ -75,6 +78,7 @@ type PazzaStore = {
   loaded: Record<string, boolean>; // course _id -> its posts, folders and people have loaded
   error: string | null;
   selectedFolder: Record<string, string | null>; // course _id -> folder _id used to filter the post list
+  lopsCollapsed: boolean; // the List of Posts Sidebar is hidden
 
   loadCourse: (course: string) => Promise<void>;
   clearError: () => void;
@@ -96,7 +100,13 @@ type PazzaStore = {
   ) => Promise<boolean>;
   deleteDiscussion: (postId: string, discussionId: string) => Promise<boolean>;
 
-  addReply: (postId: string, discussionId: string, author: string, content: string) => Promise<boolean>;
+  addReply: (
+    postId: string,
+    discussionId: string,
+    author: string,
+    content: string,
+    parent?: string | null,
+  ) => Promise<boolean>;
   updateReply: (postId: string, discussionId: string, replyId: string, content: string) => Promise<boolean>;
   deleteReply: (postId: string, discussionId: string, replyId: string) => Promise<boolean>;
 
@@ -105,6 +115,7 @@ type PazzaStore = {
   moveFolder: (folderId: string, direction: -1 | 1) => Promise<boolean>;
   deleteFolders: (folderIds: string[]) => Promise<boolean>;
   selectFolder: (course: string, folderId: string | null) => void;
+  setLopsCollapsed: (collapsed: boolean) => void;
 };
 
 function errorMessage(error: unknown) {
@@ -129,7 +140,11 @@ function putCourseFolders(folders: Folder[], course: string, courseFolders: Fold
   return [...folders.filter((f) => f.course !== course), ...courseFolders];
 }
 
-export const usePazzaStore = create<PazzaStore>((set, get) => {
+// The folder filter and the hidden / shown sidebar are saved in this browser's localStorage, so
+// they survive a reload or signing out and back in. Everything else comes from the server.
+// skipHydration: the Pazza layout loads the saved values once it runs in the browser, so the
+// server-rendered HTML and the first browser render match.
+export const usePazzaStore = create<PazzaStore>()(persist((set, get) => {
   // Runs a server call. On failure: keeps the store as it was, shows the error, returns undefined.
   async function attempt<T>(call: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -155,6 +170,7 @@ export const usePazzaStore = create<PazzaStore>((set, get) => {
     loaded: {},
     error: null,
     selectedFolder: {},
+    lopsCollapsed: false,
 
     // ---------- loading ----------
     loadCourse: async (course) => {
@@ -167,12 +183,18 @@ export const usePazzaStore = create<PazzaStore>((set, get) => {
       );
       if (!result) return;
       const [posts, folders, people] = result;
-      set((state) => ({
-        posts: [...state.posts.filter((p) => p.course !== course), ...posts],
-        folders: putCourseFolders(state.folders, course, folders),
-        people: { ...state.people, [course]: people },
-        loaded: { ...state.loaded, [course]: true },
-      }));
+      set((state) => {
+        // a saved folder filter whose folder was deleted (maybe by someone else) is cleared
+        const selected = state.selectedFolder[course];
+        const stale = !!selected && !folders.some((folder) => folder._id === selected);
+        return {
+          posts: [...state.posts.filter((p) => p.course !== course), ...posts],
+          folders: putCourseFolders(state.folders, course, folders),
+          people: { ...state.people, [course]: people },
+          loaded: { ...state.loaded, [course]: true },
+          ...(stale && { selectedFolder: { ...state.selectedFolder, [course]: null } }),
+        };
+      });
     },
     clearError: () => set({ error: null }),
 
@@ -213,8 +235,8 @@ export const usePazzaStore = create<PazzaStore>((set, get) => {
       savePost(() => client.deleteDiscussion(postId, discussionId)),
 
     // ---------- replies ----------
-    addReply: (postId, discussionId, author, content) =>
-      savePost(() => client.addReply(postId, discussionId, author, content)),
+    addReply: (postId, discussionId, author, content, parent = null) =>
+      savePost(() => client.addReply(postId, discussionId, author, content, parent)),
     updateReply: (postId, discussionId, replyId, content) =>
       savePost(() => client.updateReply(postId, discussionId, replyId, content)),
     deleteReply: (postId, discussionId, replyId) =>
@@ -271,5 +293,11 @@ export const usePazzaStore = create<PazzaStore>((set, get) => {
     },
     selectFolder: (course, folderId) =>
       set((state) => ({ selectedFolder: { ...state.selectedFolder, [course]: folderId } })),
+    setLopsCollapsed: (collapsed) => set({ lopsCollapsed: collapsed }),
   };
-});
+}, {
+  name: "pazza-ui",
+  storage: createJSONStorage(() => localStorage),
+  partialize: (state) => ({ selectedFolder: state.selectedFolder, lopsCollapsed: state.lopsCollapsed }),
+  skipHydration: true,
+}));

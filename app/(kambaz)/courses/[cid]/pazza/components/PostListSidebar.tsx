@@ -20,7 +20,8 @@ export default function PostListSidebar() {
     const loaded = usePazzaStore((state) => state.loaded[cid] ?? false);
     const people = usePeople(cid);
     const access = useCourseAccess(cid);
-    const [collapsed, setCollapsed] = useState(false);
+    const collapsed = usePazzaStore((state) => state.lopsCollapsed);
+    const setCollapsed = usePazzaStore((state) => state.setLopsCollapsed);
     const [search, setSearch] = useState("");
     const now = useNow();
 

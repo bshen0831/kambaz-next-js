@@ -24,6 +24,12 @@ export default function PazzaLayout({
   const clearError = usePazzaStore((state) => state.clearError);
   const setEnrollments = useEnrollmentsStore((state) => state.setEnrollments);
 
+  // Restore the saved folder filter and sidebar state (localStorage) once in the browser.
+  // Runs before the course finishes loading, so loadCourse can still clear a deleted folder.
+  useEffect(() => {
+    void usePazzaStore.persist.rehydrate();
+  }, []);
+
   // Load this course's posts, folders and people from the server. Reloading when the user
   // changes also picks up what others have posted since.
   useEffect(() => {

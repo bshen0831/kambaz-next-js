@@ -32,16 +32,30 @@ function daysAgo(date: Date, now: number) {
 
 const monthDay = (date: Date) => `${date.getMonth() + 1}/${date.getDate()}`;
 
+// Midnight at the start of the Monday of the date's week (weeks run Monday - Sunday)
+function mondayOf(time: number | Date) {
+    const monday = startOfDay(time);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    return monday;
+}
+
 // ---------- formats ----------
-// Accordion group in the list of posts: Today, Yesterday, Last Week, then weeks (Mon - Sun) like "10/26 - 11/1"
+// Accordion group in the list of posts. Each post is in exactly one group:
+//   Today, Yesterday,
+//   This Week  - earlier days of the current Monday - Sunday week (exists from Wednesday on),
+//   Last Week  - the previous Monday - Sunday week (minus yesterday, when today is Monday),
+//   then one group per older week, named Monday - Sunday like "10/26 - 11/1".
 export function postGroup(iso: string, now: number) {
     const date = new Date(iso);
     const days = daysAgo(date, now);
     if (days <= 0) return "Today";
     if (days === 1) return "Yesterday";
-    if (days < 7) return "Last Week";
-    const monday = startOfDay(date);
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const thisMonday = mondayOf(now);
+    if (date >= thisMonday) return "This Week";
+    const lastMonday = new Date(thisMonday);
+    lastMonday.setDate(thisMonday.getDate() - 7);
+    if (date >= lastMonday) return "Last Week";
+    const monday = mondayOf(date);
     const sunday = new Date(monday);
     sunday.setDate(monday.getDate() + 6);
     return `${monthDay(monday)} - ${monthDay(sunday)}`;
