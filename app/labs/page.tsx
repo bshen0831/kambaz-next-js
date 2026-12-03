@@ -5,7 +5,8 @@ export default function Labs() {
         <div id="wd-labs">
             <h1>Labs</h1>
             <ul>
-                <h2>Brian Shen</h2>
+                <li>Brian Shen, CS 5610 Fall 2026</li>
+                <li>Minghua Lei, CS 5610 Fall 2026</li>
                 <li>
                     <a href="https://github.com/bshen0831/kambaz-next-js" id="wd-github" target="_blank" rel="noopener noreferrer">
                         Github Link
