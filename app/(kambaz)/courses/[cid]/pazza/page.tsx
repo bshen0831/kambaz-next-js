@@ -6,12 +6,15 @@ import { usePazzaStore, type Post, type Role } from "../../../store/pazzaStore";
 import type { Person } from "../../../users/client";
 import { canSeePost, useCourseAccess, usePeople, userRole } from "./users";
 
-// "Responses" = answers + follow-up discussions + replies written by that role
+// "Responses" = answers + follow-up discussions + replies written by that role.
+// Answers only count on questions: a question edited into a note keeps its answers, but they're hidden.
 function countResponses(posts: Post[], role: Role, currentUser: User | null, people: Person[]) {
     const byRole = (author: string) => userRole(author, currentUser, people) === role;
     let count = 0;
     for (const post of posts) {
-        count += role === "INSTRUCTOR" ? post.instructorAnswers.length : post.studentAnswers.length;
+        if (post.type === "QUESTION") {
+            count += role === "INSTRUCTOR" ? post.instructorAnswers.length : post.studentAnswers.length;
+        }
         for (const discussion of post.discussions) {
             if (byRole(discussion.author)) count++;
             count += discussion.replies.filter((reply) => byRole(reply.author)).length;
