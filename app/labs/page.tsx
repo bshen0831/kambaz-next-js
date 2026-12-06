@@ -7,17 +7,17 @@ export default function Labs() {
             <ul>
                 <h2>Brian Shen and Minghua Lei (CS 5610-2)</h2>
                 <li>
-                    <a href="https://github.com/bshen0831/kambaz-next-js" id="wd-github" target="_blank" rel="noopener noreferrer">
+                    <a href="https://github.com/bshen0831/kambaz-next-js/tree/project" id="wd-github" target="_blank" rel="noopener noreferrer">
                         Github Link
                     </a>
                 </li>
                 <li>
-                    <a href="https://github.com/bshen0831/webdev-server/tree/a5" id="wd-server-github" target="_blank" rel="noopener noreferrer">
+                    <a href="https://github.com/bshen0831/webdev-server/tree/project" id="wd-server-github" target="_blank" rel="noopener noreferrer">
                         Server Github Link
                     </a>
                 </li>
                 <li>
-                    <a href="https://webdev-server-31i9.onrender.com" id="wd-server-url" target="_blank" rel="noopener noreferrer">
+                    <a href="https://webdev-server-2.onrender.com" id="wd-server-url" target="_blank" rel="noopener noreferrer">
                         Server Deployment URL
                     </a>
                 </li>
