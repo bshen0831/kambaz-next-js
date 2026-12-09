@@ -78,6 +78,7 @@ type PazzaStore = {
   loaded: Record<string, boolean>; // course _id -> its posts, folders and people have loaded
   error: string | null;
   selectedFolder: Record<string, string | null>; // course _id -> folder _id used to filter the post list
+  search: Record<string, string>; // course _id -> text typed in Search Posts (not saved)
   lopsCollapsed: boolean; // the List of Posts Sidebar is hidden
 
   loadCourse: (course: string) => Promise<void>;
@@ -115,6 +116,7 @@ type PazzaStore = {
   moveFolder: (folderId: string, direction: -1 | 1) => Promise<boolean>;
   deleteFolders: (folderIds: string[]) => Promise<boolean>;
   selectFolder: (course: string, folderId: string | null) => void;
+  setSearch: (course: string, text: string) => void;
   setLopsCollapsed: (collapsed: boolean) => void;
 };
 
@@ -170,6 +172,7 @@ export const usePazzaStore = create<PazzaStore>()(persist((set, get) => {
     loaded: {},
     error: null,
     selectedFolder: {},
+    search: {},
     lopsCollapsed: false,
 
     // ---------- loading ----------
@@ -293,6 +296,7 @@ export const usePazzaStore = create<PazzaStore>()(persist((set, get) => {
     },
     selectFolder: (course, folderId) =>
       set((state) => ({ selectedFolder: { ...state.selectedFolder, [course]: folderId } })),
+    setSearch: (course, text) => set((state) => ({ search: { ...state.search, [course]: text } })),
     setLopsCollapsed: (collapsed) => set({ lopsCollapsed: collapsed }),
   };
 }, {

@@ -25,6 +25,8 @@ export default function NewPost() {
     const allFolders = usePazzaStore((state) => state.folders);
     const selectedFolder = usePazzaStore((state) => state.selectedFolder[cid] ?? null);
     const addPost = usePazzaStore((state) => state.addPost);
+    const selectFolder = usePazzaStore((state) => state.selectFolder);
+    const setSearch = usePazzaStore((state) => state.setSearch);
     const people = usePeople(cid);
     const folders = allFolders.filter((folder) => folder.course === cid);
 
@@ -66,7 +68,12 @@ export default function NewPost() {
             visibleTo: visibility === "INDIVIDUAL" ? visibleTo : [],
         });
         setSaving(false);
-        if (post) router.push(`${base}/posts/${post._id}`);
+        if (!post) return;
+        // make sure the new post shows in the list: clear the search, and the folder filter
+        // when the post isn't in the selected folder
+        setSearch(cid, "");
+        if (selectedFolder && !post.folders.includes(selectedFolder)) selectFolder(cid, null);
+        router.push(`${base}/posts/${post._id}`);
     };
 
     return (
@@ -166,7 +173,7 @@ export default function NewPost() {
                 <div className="wd-pazza-form-field">
                     <FolderCheckboxes folders={folders} selected={folderIds} onChange={setFolderIds} />
                     {access.instructor && (
-                        <Link href={`${base}/manage-class`} id="wd-pazza-manage-folders-link" className="wd-pazza-link">
+                        <Link href={`${base}/manage-class/folders`} id="wd-pazza-manage-folders-link" className="wd-pazza-link">
                             Manage and reorder folders
                         </Link>
                     )}

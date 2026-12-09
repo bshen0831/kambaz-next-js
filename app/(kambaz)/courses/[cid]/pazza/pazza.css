@@ -695,6 +695,12 @@
     margin-bottom: -1px;       /* sit on top of the bottom line */
     padding: 8px 16px;
     border: 1px solid transparent;
+    color: #333;
+    text-decoration: none;     /* the tabs are links */
+}
+
+.wd-pazza-mcs-tab:hover {
+    color: #3e7aab;
 }
 
 .wd-pazza-mcs-tab.wd-active {  /* selected tab: looks connected to the page below */

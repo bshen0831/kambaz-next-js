@@ -72,6 +72,7 @@ function AnswerItem({ post, kind, answer }: { post: Post; kind: Role; answer: An
                 <TextComposer
                     label="Edit answer"
                     hideLabel
+                    placeholder="Edit your answer here..."
                     minHeight={96}
                     initialValue={answer.content}
                     submitLabel="Save"

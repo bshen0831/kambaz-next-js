@@ -195,12 +195,19 @@ function PostEditForm({ post, onDone }: { post: Post; onDone: () => void }) {
                 type="text"
                 maxLength={100}
                 className="wd-pazza-input"
+                placeholder="Enter a one line summary, 100 characters or less"
                 value={summary}
                 onChange={(event) => setSummary(event.target.value)}
             />
             {submitted && errors.summary && <p className="wd-pazza-error">Summary is required.</p>}
 
-            <RichTextEditor label="Details" value={details} onChange={setDetails} minHeight={140} />
+            <RichTextEditor
+                label="Details"
+                placeholder="Enter the details of your question or note"
+                value={details}
+                onChange={setDetails}
+                minHeight={140}
+            />
             {submitted && errors.details && <p className="wd-pazza-error">Details are required.</p>}
 
             <span className="wd-pazza-label">Folders</span>

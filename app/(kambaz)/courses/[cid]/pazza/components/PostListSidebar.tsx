@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { usePazzaStore, type Post } from "../../../../store/pazzaStore";
@@ -22,7 +21,9 @@ export default function PostListSidebar() {
     const access = useCourseAccess(cid);
     const collapsed = usePazzaStore((state) => state.lopsCollapsed);
     const setCollapsed = usePazzaStore((state) => state.setLopsCollapsed);
-    const [search, setSearch] = useState("");
+    // in the store so New Post can clear it when it would hide the new post
+    const search = usePazzaStore((state) => state.search[cid] ?? "");
+    const setSearch = usePazzaStore((state) => state.setSearch);
     const now = useNow();
 
     const folderName = allFolders.find((folder) => folder._id === selectedFolder)?.name;
@@ -82,7 +83,7 @@ export default function PostListSidebar() {
                         className="wd-pazza-search"
                         placeholder="Search posts..."
                         value={search}
-                        onChange={(event) => setSearch(event.target.value)}
+                        onChange={(event) => setSearch(cid, event.target.value)}
                     />
                 </div>
 

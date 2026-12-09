@@ -250,6 +250,7 @@ function Message({
                 <TextComposer
                     label={`Edit ${itemName}`}
                     hideLabel
+                    placeholder="Edit your message here..."
                     minHeight={56}
                     initialValue={entry.content}
                     submitLabel="Save"

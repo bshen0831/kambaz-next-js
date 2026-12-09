@@ -17,6 +17,7 @@ These changes turn the Pazza skeleton into a working Q&A board:
    - The textareas were replaced by a TipTap rich text editor, and stored HTML is sanitized with DOMPurify before it's shown (section 5).
 3. **Saved in MongoDB.** Posts, folders, users and enrollments are read from and written to MongoDB through the server (section 9). `posts.json` and `folders.json` were deleted from the front end.
 4. **Spec gaps closed.** Nested replies, default folders for new courses, server-side permission checks, non-overlapping date groups, a saved folder filter, and the course name after a reload (section 10).
+5. **Rubric fixes.** A clickable Manage Folders tab, new posts always visible in the list, and placeholders on every edit field (section 11).
 
 ## 1. Data moved to JSON (`app/(kambaz)/database/`)
 
@@ -313,3 +314,20 @@ Routes. Every route that changes a post returns the whole updated post, or `404`
   - nested replies, and that deleting a reply deletes the replies under it
   - 28 checks over HTTP as an instructor, two students, an instructor from another course, and someone not signed in
 - The date groups were checked for each day across three different "today"s (Monday, Wednesday and Sunday).
+
+## 11. Round 5: rubric fixes
+
+### Manage Folders tab
+- Manage Class is now a layout with a tab bar ([manage-class/layout.tsx](manage-class/layout.tsx)). The layout also does the instructor check that used to be in the page.
+- `/manage-class` shows a short landing screen. The **Manage Folders** tab is a link to `/manage-class/folders` ([manage-class/folders/page.tsx](manage-class/folders/page.tsx)), which holds the folder manager, and it is highlighted there.
+- New Post's "Manage and reorder folders" link goes straight to `/manage-class/folders`.
+
+### New posts always show in the list
+- The Search Posts text moved from the sidebar's own state into the store (`search[cid]`, not saved to `localStorage`).
+- After a post is created, New Post clears the search, and clears the folder filter if the post isn't in the selected folder. The new post is then always in the list and highlighted.
+
+### Placeholders
+- Added to Edit Post (summary and details), the folder rename input, and the editors for editing an answer, discussion or reply.
+
+### Verified
+- `tsc`, `eslint` and `next build` are clean; both `/manage-class` and `/manage-class/folders` build.
