@@ -40,8 +40,15 @@ export default function NewPost() {
     const [submitted, setSubmitted] = useState(false);
     const [saving, setSaving] = useState(false);
 
-    // everyone enrolled in this course except the author (students and instructors)
-    const courseUsers = people.filter((person) => person._id !== currentUser?._id);
+    // everyone enrolled in this course except the author: instructors first, then students,
+    // each alphabetical (they follow the "Instructors" option at the top of the list)
+    const courseUsers = people
+        .filter((person) => person._id !== currentUser?._id)
+        .sort(
+            (a, b) =>
+                Number(isInstructor(b)) - Number(isInstructor(a)) ||
+                displayName(a).localeCompare(displayName(b)),
+        );
 
     const errors = {
         visibleTo: visibility === "INDIVIDUAL" && visibleTo.length === 0,
